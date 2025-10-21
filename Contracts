@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+
+contract KipuBank is ReentrancyGuard {
+    // 
+    error ZeroAmount();
+    error ExceedsWithdrawCap(uint256 requested, uint256 cap);
+    error InsufficientBalance(uint256 requested, uint256 available);
+    error BankCapExceeded(uint256 attempted, uint256 available, uint256 cap);
+    error UnknownFunction();
+
+    // eventos
+    event Deposited(address indexed account, uint256 amount);
+    event Withdrawn(address indexed account, uint256 amount);
+
+    //Inmutables
+    uint256 public immutable  withdrawCap;
+    uint256 public immutable  bankCap;
+
+   //Variables de almacenamitneo
+    mapping(address => uint256) private _balances;
+    uint256 private _totalAssets;
+    uint256 public depositCount;
+    uint256 public withdrawCount;
+
+    //modifier
+    modifier nonZero(uint256 amount) {
+        if (amount == 0) revert ZeroAmount();
+        _;
+    }
+    //Constructor
+    constructor(uint256 _withdrawCap, uint256 _bankCap) {
+        require(_withdrawCap > 0, "cap=0");
+        require(_bankCap > 0, "bankCap=0");
+        withdrawCap = _withdrawCap;
+        bankCap = _bankCap;
+    }
+
+    // Funcion dde vista externa
+    function balanceOf(address account) external view returns (uint256) {
+        return _balances[account];
+    }
+
+    function totalAssets() external view returns (uint256) {
+        return _totalAssets;
+    }
+
+    function getConfig() external view returns (uint256, uint256, uint256) {
+        return (withdrawCap, bankCap, bankCap - _totalAssets);
+    }
+
+    //Funcion de pago externo
+    function deposit() external payable nonZero(msg.value) {
+        _enforceBankCap(msg.value);
+        _credit(msg.sender, msg.value);
+        emit Deposited(msg.sender, msg.value);
+        unchecked { depositCount++; }
+    }
+
+    receive() external payable {
+        if (msg.value == 0) revert ZeroAmount();
+        _enforceBankCap(msg.value);
+        _credit(msg.sender, msg.value);
+        emit Deposited(msg.sender, msg.value);
+        unchecked { depositCount++; }
+    }
+
+    fallback() external payable {
+        if (msg.data.length != 0) revert UnknownFunction();
+        if (msg.value == 0) revert ZeroAmount();
+        _enforceBankCap(msg.value);
+        _credit(msg.sender, msg.value);
+        emit Deposited(msg.sender, msg.value);
+        unchecked { depositCount++; }
+    }
+
+    // retiros
+    function withdraw(uint256 amount)
+        external
+        nonReentrant
+        nonZero(amount)
+    {
+        if (amount > withdrawCap) revert ExceedsWithdrawCap(amount, withdrawCap);
+
+        uint256 bal = _balances[msg.sender];
+        if (amount > bal) revert InsufficientBalance(amount, bal);
+
+        _balances[msg.sender] = bal - amount;
+        _totalAssets -= amount;
+
+        (bool ok, ) = msg.sender.call{value: amount}("");
+        require(ok, "ETH_TRANSFER_FAIL");
+
+        emit Withdrawn(msg.sender, amount);
+        unchecked { withdrawCount++; }
+    }
+
+    // ===== Privadas =====
+    function _credit(address account, uint256 amount) private {
+        _balances[account] += amount;
+        _totalAssets += amount;
+    }
+
+    function _enforceBankCap(uint256 delta) private view {
+        uint256 remaining = bankCap - _totalAssets;
+        if (delta > remaining) revert BankCapExceeded(delta, remaining, bankCap);
+    }
+}
+
+
+
+
+
